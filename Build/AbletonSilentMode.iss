@@ -63,6 +63,9 @@ PrivilegesRequired=admin
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#MyAppExeName}
 WizardStyle=modern
+; The running tray app is stopped in PrepareToInstall below instead of via
+; Restart Manager, so a silent in-app update never stops to ask about it.
+CloseApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -72,6 +75,11 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 ; module into it, so there are no loose .ps1 files to get separated from
 ; it or edited by accident on a client machine.
 Source: "AbletonSilentMode.exe"; DestDir: "{app}"; Flags: ignoreversion
+
+[InstallDelete]
+; Some early installs named the exe AbletonSilent-Mode.exe. The logon task
+; is re-registered below to point at the current name, so remove the old one.
+Type: files; Name: "{app}\AbletonSilent-Mode.exe"
 
 [Icons]
 Name: "{group}\Ableton Silent Mode"; Filename: "{app}\{#MyAppExeName}"
@@ -92,6 +100,14 @@ Filename: "{sys}\schtasks.exe"; \
 ; need a reboot/relogon just to start watching.
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch Ableton Silent Mode now"; Flags: nowait postinstall skipifsilent
 
+; Silent installs are how the in-app updater runs this, so start the app
+; again on its own -- through the logon task, so it comes back with the
+; same highest-privileges token as at login. (The task was just
+; re-registered above, enabled; the app then restores the user's Open at
+; login choice at startup.)
+Filename: "{sys}\schtasks.exe"; Parameters: "/Run /TN ""{#MyTaskName}"""; \
+    Flags: runhidden; Check: WizardSilent; StatusMsg: "Starting Ableton Silent Mode..."
+
 [UninstallRun]
 ; Stop a running instance before removing files, and unregister the logon
 ; task. RunOnceId so this only ever runs once per uninstall, not per file.
@@ -102,3 +118,17 @@ Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""{#MyTaskName}"" /F"; 
 ; state, activity log, archive) on uninstall -- that's Simon's own
 ; quarantined history and tuned configuration, not installer litter.
 ; Re-running this installer later picks it straight back up.
+
+[Code]
+// Stop a running copy before files are replaced, so updating over a
+// running tray app (the in-app updater's normal case) never hits a
+// file-in-use error. Only Ableton Silent Mode is stopped, never Ableton Live.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM "{#MyAppExeName}" /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  // Some early installs named the exe AbletonSilent-Mode.exe.
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM "AbletonSilent-Mode.exe" /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Result := '';
+end;

@@ -1,0 +1,83 @@
+# Builds the app and its installer on GitHub's own Windows machines.
+# - Pull requests: build both, to check they compile.
+# - Pushing a tag like v0.1.5: build that exact version, write SHA256SUMS.txt,
+#   attach the installer and checksums to that release (creating it if needed)
+#   and publish it. The in-app updater only installs a download that matches
+#   SHA256SUMS.txt. Versions below 1.0.0 are published as pre-releases.
+name: Build and release
+
+on:
+  pull_request:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ps2exe
+        shell: powershell
+        run: |
+          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          Install-Module ps2exe -Scope CurrentUser -Force
+
+      - name: Build exe
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $buildArgs = @{}
+          if ($env:GITHUB_REF -like 'refs/tags/v*') { $buildArgs.Version = $env:GITHUB_REF_NAME.TrimStart('v') }
+          .\Build\Build-AbletonSilentMode.ps1 @buildArgs
+          if (-not (Test-Path Build\AbletonSilentMode.exe)) { throw 'AbletonSilentMode.exe was not built.' }
+
+      - name: Build installer
+        shell: powershell
+        run: |
+          .\Build\Build-Installer.ps1
+          Get-Content Build\installer-build-log.txt
+          $setup = Get-ChildItem Installer\AbletonSilentMode-Setup-*.exe -ErrorAction SilentlyContinue
+          if (-not $setup) { throw 'The installer was not built.' }
+          $setup | Select-Object Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: Installer/AbletonSilentMode-Setup-*.exe
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum AbletonSilentMode-Setup-*.exe > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Attach to release and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          PRE=""
+          case "$TAG" in v0.*) PRE="--prerelease" ;; esac
+          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --draft $PRE
+          fi
+          gh release upload "$TAG" dist/AbletonSilentMode-Setup-*.exe dist/SHA256SUMS.txt \
+            -R "$GITHUB_REPOSITORY" --clobber
+          if [ -n "$PRE" ]; then
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --prerelease
+          else
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest
+          fi

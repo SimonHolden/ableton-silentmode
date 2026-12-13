@@ -65,6 +65,17 @@ function Get-DefaultWatchdogSettings {
         activityLogMaxSizeKB  = 4096
         activityLogKeepCount  = 5
 
+        # Look for a newer release a minute after starting and then once a
+        # day, and offer it with a tray notification. Never installs on its
+        # own -- an update restarts the tray app, which is the user's call.
+        autoUpdate            = $true
+
+        # Whether the logon Scheduled Task is enabled. Stored here as well as
+        # on the task itself because re-running the installer (which is how
+        # an update installs) re-registers the task enabled; the tray app
+        # puts it back to this value at startup. See Updater.ps1.
+        openAtLogin           = $true
+
         preferEdition         = ''
         # 1 second: tight enough that even a fast manual kill-then-relaunch
         # (as opposed to the real-world scenario of an unattended machine

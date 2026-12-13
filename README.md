@@ -18,12 +18,53 @@ Ableton Silent Mode runs quietly in the system tray, clears that crash recovery 
 - Runs as a small tray icon with two presets: Normal (plain ring icon) for stock Ableton behaviour when you're at the machine yourself, and Silent (crossed-out speech bubble icon) for a fully locked down unattended rig.
 - Works with any edition of Ableton Live (Intro, Standard, Suite), since it detects the install rather than assuming one.
 - Installs as a proper Windows app: Start Menu entry, registers itself to launch at logon with the right privileges, and uninstalls cleanly without touching your saved settings.
+- Open at login can be switched off and on from the tray menu.
+- Updates itself from this repo's GitHub releases (see [Updates](#updates)).
 
 ## Installing
 
 Grab the latest installer from the [Releases page](https://github.com/SimonHolden/ableton-silentmode/releases), run it, done. Re-running the installer later to update won't touch your existing settings or activity log.
 
+It starts at login by itself. To stop that, right-click the tray icon and untick **Open at login** (tick it again to turn it back on).
+
 Still in beta, so expect the odd rough edge. Use it at your own risk: it runs well on my own rigs, but there's no warranty, so test it on your own setup before trusting it on a show.
+
+## Updates
+
+Right-click the tray icon and choose **Check for updates...**. If a newer release is out, it offers to install it, then restarts itself with your settings kept. Ableton Live itself is never touched, even if it's running at the time.
+
+It also checks by itself a minute after starting and then once a day. When it finds an update it shows a Windows notification you can click to install it. It never installs anything without you saying yes. Turn the daily check off with **Check for updates automatically** in Settings.
+
+- Updates only ever come from this repo's [releases](https://github.com/SimonHolden/ableton-silentmode/releases), and a download is installed only if it matches the SHA-256 checksum in that release's `SHA256SUMS.txt`.
+- While it's in beta, pre-releases count as updates.
+- Versions before 0.1.5 don't have the updater, so update those once by hand with the installer.
+
+## Command line
+
+Another program, such as a show controller, can switch presets without any window, prompt or admin prompt:
+
+```powershell
+& "C:\Program Files\Ableton Silent Mode\AbletonSilentMode.exe" --preset silent
+& "C:\Program Files\Ableton Silent Mode\AbletonSilentMode.exe" --preset normal
+& "C:\Program Files\Ableton Silent Mode\AbletonSilentMode.exe" --status
+```
+
+- `--preset` hands the preset to the copy already running in the tray and exits. If none is running, it starts Ableton Silent Mode with that preset. Either way the change is saved, the same as picking it from the tray menu, and there's never a second tray icon.
+- `--status` prints `silent`, `normal` or `custom` (some boxes ticked, some not) and exits.
+- Each call returns in about 1.5 to 2 seconds, most of which is PowerShell starting up. It prints `ok: <preset>` or `error: <reason>`, and exits with 0 on success or 2 for a mistyped command.
+
+## Building from source
+
+The app is a set of PowerShell modules in `Build\`, combined into one script and compiled into a single exe with [ps2exe](https://github.com/MScholtes/PS2EXE), then packaged with [Inno Setup](https://jrsoftware.org/isinfo.php).
+
+```powershell
+.\Build\RunBuild.bat          # installs ps2exe if needed, builds Build\AbletonSilentMode.exe
+.\Build\Build-Installer.bat   # builds Installer\AbletonSilentMode-Setup-<version>.exe
+```
+
+Each local build bumps the patch number in `Build\Version.iss`.
+
+Releases are built by GitHub Actions: pushing a tag such as `v0.1.5` builds that exact version, writes `SHA256SUMS.txt`, and attaches it with the installer to that release. Versions below 1.0.0 are published as pre-releases.
 
 ## Questions or bugs?
 
