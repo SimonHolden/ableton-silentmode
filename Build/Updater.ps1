@@ -107,7 +107,11 @@ function Get-UpdaterLatestRelease {
         $wc.Headers['Accept'] = 'application/vnd.github+json'
         $json = $wc.DownloadString("https://api.github.com/repos/$script:UpdaterRepo/releases?per_page=20")
     } finally { $wc.Dispose() }
-    $releases = @($json | ConvertFrom-Json)
+    # Not `@($json | ConvertFrom-Json)`: Windows PowerShell 5.1 emits a JSON
+    # array as ONE pipeline object, so that would wrap the whole list in a
+    # one-element array and no release would ever be found.
+    $parsed = ConvertFrom-Json -InputObject $json
+    $releases = @($parsed)
     return Select-UpdaterRelease -Releases $releases
 }
 
