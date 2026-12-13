@@ -245,8 +245,11 @@ $statusMenuItem.Enabled = $false
 
 function Get-TrayStatusText {
     $modeLabel = Get-WatchdogModeLabel -Settings $script:Settings
-    $install = Get-AbletonInstall -PreferEdition $script:Settings.preferEdition
-    $versionPart = if ($install) { "Live $($install.VersionText)" } else { 'not detected' }
+    $versionPart = Get-ManagedAbletonVersionsText
+    if (-not $versionPart) {
+        $install = Get-AbletonInstall -PreferEdition $script:Settings.preferEdition
+        $versionPart = if ($install) { "Live $($install.VersionText)" } else { 'Live not detected' }
+    }
     return "$modeLabel - $versionPart"
 }
 
@@ -279,12 +282,11 @@ function Save-AndApplySettings {
     Write-TrayLog -Level Info -Message $Reason
     Set-WindowsErrorReportingSuppression -Enabled ([bool]$script:Settings.suppressWindowsErrorReporting) -Settings $script:Settings
 
+    # Every managed Live version (see Invoke-AbletonPrefsMaintenance).
     $install = Get-AbletonInstall -PreferEdition $script:Settings.preferEdition
-    if ($install -and (Test-Path -LiteralPath $install.PreferencesPath)) {
-        Set-AbletonOptions -PreferencesPath $install.PreferencesPath -Settings $script:Settings
-        if (-not (Test-AbletonRunning -Install $install)) {
-            Clear-AbletonStartupBlockers -PreferencesPath $install.PreferencesPath -Settings $script:Settings -RunLabel 'settings-applied'
-        }
+    if ($install) {
+        $running = Test-AbletonRunning -Install $install
+        [void](Invoke-AbletonPrefsMaintenance -Settings $script:Settings -RunLabel 'settings-applied' -Install $install -OptionsOnly:$running)
     }
 
     Update-TrayDisplay

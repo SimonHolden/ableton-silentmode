@@ -17,6 +17,7 @@ Ableton Silent Mode runs quietly in the system tray, clears that crash recovery 
 - Archives, never deletes, any crash state it clears, so nothing is lost if you ever want to look back at what happened.
 - Runs as a small tray icon with two presets: Normal (plain ring icon) for stock Ableton behaviour when you're at the machine yourself, and Silent (crossed-out speech bubble icon) for a fully locked down unattended rig.
 - Works with any edition of Ableton Live (Intro, Standard, Suite), since it detects the install rather than assuming one.
+- Handles several Live versions side by side (say Live 11 and Live 12): each installed major version's preferences get the same cleanup and settings. Leftover folders from older point releases (12.3.6 next to 12.4.16) and from uninstalled versions are left alone.
 - Installs as a proper Windows app: Start Menu entry, registers itself to launch at logon with the right privileges, and uninstalls cleanly without touching your saved settings.
 - Open at login can be switched off and on from the tray menu.
 - Updates itself from this repo's GitHub releases (see [Updates](#updates)).

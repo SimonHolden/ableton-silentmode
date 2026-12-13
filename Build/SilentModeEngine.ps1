@@ -111,6 +111,53 @@ function Test-AbletonRunning {
     return [bool]$broad.Count
 }
 
+# Runs the cleanup pass and the Options.txt reconcile on EVERY Preferences
+# folder Get-AbletonPreferencesTargets returns (the newest one per installed
+# major version of Live), so a second Live version on the same machine comes
+# up just as silent. -OptionsOnly skips the cleanup pass (used while Live is
+# running, since that pass stops stray Live processes). Returns how many
+# folders it worked on.
+function Invoke-AbletonPrefsMaintenance {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] $Settings,
+        [Parameter(Mandatory)] [string]$RunLabel,
+        $Install,
+        [switch]$OptionsOnly,
+        $ProcessListOverride
+    )
+
+    $logArgs = @{ LogPath = $Settings.activityLogPath; MaxSizeKB = $Settings.activityLogMaxSizeKB; KeepCount = $Settings.activityLogKeepCount }
+
+    $targets = @(Get-AbletonPreferencesTargets)
+    if ($targets.Count -eq 0 -and $Install -and $Install.PreferencesPath) {
+        $targets = @([pscustomobject]@{ Major = $Install.SortVersion.Major; VersionText = $Install.VersionText; PreferencesPath = $Install.PreferencesPath })
+    }
+
+    $done = 0
+    foreach ($target in $targets) {
+        if (-not (Test-Path -LiteralPath $target.PreferencesPath)) { continue }
+        if ($targets.Count -gt 1) {
+            Write-ActivityLog -Level Info -Message "Live $($target.VersionText): applying settings to $($target.PreferencesPath)" @logArgs
+        }
+        if (-not $OptionsOnly) {
+            $cleanArgs = @{ PreferencesPath = $target.PreferencesPath; Settings = $Settings; RunLabel = "$RunLabel-Live$($target.Major)" }
+            if ($null -ne $ProcessListOverride) { $cleanArgs.ProcessListOverride = $ProcessListOverride }
+            Clear-AbletonStartupBlockers @cleanArgs
+        }
+        Set-AbletonOptions -PreferencesPath $target.PreferencesPath -Settings $Settings
+        $done++
+    }
+    return $done
+}
+
+# "Live 12.4.16" or "Live 12.4.16 + 11.3.21" -- for the tray status and log.
+function Get-ManagedAbletonVersionsText {
+    $targets = @(Get-AbletonPreferencesTargets)
+    if ($targets.Count -eq 0) { return $null }
+    return 'Live ' + (($targets | ForEach-Object { $_.VersionText }) -join ' + ')
+}
+
 function Invoke-WatchdogStartupCleanup {
     [CmdletBinding()]
     param(
@@ -139,11 +186,11 @@ function Invoke-WatchdogStartupCleanup {
     $State.abletonWasRunning = $false
 
     $ranCleanup = $false
-    if ($install -and (Test-Path -LiteralPath $install.PreferencesPath)) {
-        Clear-AbletonStartupBlockers -PreferencesPath $install.PreferencesPath -Settings $Settings -RunLabel 'startup'
-        Set-AbletonOptions -PreferencesPath $install.PreferencesPath -Settings $Settings
-        $ranCleanup = $true
-    } elseif (-not $install) {
+    if ($install) {
+        $managed = Get-ManagedAbletonVersionsText
+        if ($managed) { Write-ActivityLog -Level Info -Message "Managing $managed." @logArgs }
+        $ranCleanup = (Invoke-AbletonPrefsMaintenance -Settings $Settings -RunLabel 'startup' -Install $install -ProcessListOverride $ProcessListOverride) -gt 0
+    } else {
         Write-ActivityLog -Level Warn -Message "Ableton Silent Mode starting up -- no Ableton install detected yet." @logArgs
     }
 
@@ -198,9 +245,8 @@ function Invoke-WatchdogTick {
         Write-ActivityLog -Level Info -Message "Ableton exit detected -- running post-exit cleanup." @logArgs
         $result.JustExited       = $true
         $State.abletonWasRunning = $false
-        if ($install -and (Test-Path -LiteralPath $install.PreferencesPath)) {
-            Clear-AbletonStartupBlockers -PreferencesPath $install.PreferencesPath -Settings $Settings -RunLabel 'post-exit'
-            Set-AbletonOptions -PreferencesPath $install.PreferencesPath -Settings $Settings
+        if ($install) {
+            [void](Invoke-AbletonPrefsMaintenance -Settings $Settings -RunLabel 'post-exit' -Install $install -ProcessListOverride $ProcessListOverride)
         }
     }
 
