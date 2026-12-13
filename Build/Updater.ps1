@@ -242,6 +242,17 @@ function Get-LogonTriggers {
     return $found
 }
 
+# True while the logon task has a running instance -- i.e. while the copy it
+# started is still running. Used so that copy never asks the task to start it
+# again (Task Scheduler would ignore that, and it would exit with nothing
+# left running).
+function Test-LogonTaskRunning {
+    param([string]$TaskName = $script:LogonTaskName)
+    $task = Get-LogonTask -TaskName $TaskName
+    if (-not $task) { return $false }
+    try { return ($task.State -eq 4) } catch { return $false }   # 4 = TASK_STATE_RUNNING
+}
+
 # $true / $false, or $null when there's no logon task to switch.
 function Get-OpenAtLogin {
     param([string]$TaskName = $script:LogonTaskName)

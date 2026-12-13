@@ -97,8 +97,12 @@ Filename: "{sys}\schtasks.exe"; \
     Flags: runhidden; StatusMsg: "Registering the logon task..."
 
 ; Offer to launch it immediately so a fresh install (or update) doesn't
-; need a reboot/relogon just to start watching.
-Filename: "{app}\{#MyAppExeName}"; Description: "Launch Ableton Silent Mode now"; Flags: nowait postinstall skipifsilent
+; need a reboot/relogon just to start watching. Started through the logon
+; task, NOT by running the exe: Inno runs postinstall entries as the
+; original (non-elevated) user, and a copy started that way can't save
+; settings.json, write its log or set the Windows Error Reporting key.
+Filename: "{sys}\schtasks.exe"; Parameters: "/Run /TN ""{#MyTaskName}"""; \
+    Description: "Launch Ableton Silent Mode now"; Flags: runhidden postinstall skipifsilent
 
 ; Silent installs are how the in-app updater runs this, so start the app
 ; again on its own -- through the logon task, so it comes back with the

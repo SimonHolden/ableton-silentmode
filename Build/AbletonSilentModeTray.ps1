@@ -87,12 +87,19 @@ if ($script:CommandLine) {
             if (Test-SilentModeRunning) {
                 # The running copy checks every 250 ms and takes the file
                 # before applying it, so this is normally a few hundred ms.
-                if (Wait-PresetRequestTaken -Path $requestPath -TimeoutMs 750) {
-                    Write-CommandLineOutput "ok: $preset"
-                } else {
+                if (-not (Wait-PresetRequestTaken -Path $requestPath -TimeoutMs 750)) {
                     Write-CommandLineOutput "ok: $preset (queued, the running copy applies it within a second)"
+                    exit 0
                 }
-                exit 0
+                # Taken isn't the same as saved: a copy running without admin
+                # rights takes the request but can't write settings.json.
+                if (Wait-PresetApplied -SettingsPath $script:SettingsPath -Preset $preset -TimeoutMs 1000) {
+                    Write-CommandLineOutput "ok: $preset"
+                    exit 0
+                }
+                Write-CommandLineOutput ("error: Ableton Silent Mode received the $preset preset but couldn't save it. " +
+                    'It is probably running without admin rights: restart it through its logon task (schtasks /Run /TN "Ableton Silent Mode") or sign out and back in.')
+                exit 1
             }
             if (Start-SilentModeViaTask) {
                 Write-CommandLineOutput "ok: $preset (starting Ableton Silent Mode)"
@@ -102,6 +109,24 @@ if ($script:CommandLine) {
             # from source): become the tray app ourselves. The request is
             # applied at startup below.
         }
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Started without admin rights (a double-click, or an old installer's
+# "Launch now" box) while nothing else is running: restart through the logon
+# task, which runs with highest privileges and no UAC prompt. Without admin
+# rights this copy couldn't save settings, write its log or set the Windows
+# Error Reporting key. On a standard account the task can't give admin
+# rights either, so the copy it starts carries on: it sees the task running
+# (itself), and Request-ElevatedRestart also allows only one attempt per
+# two minutes as a backstop against a restart loop.
+# ---------------------------------------------------------------------------
+if (-not (Test-ProcessElevated) -and -not (Test-SilentModeRunning)) {
+    # Not when the task is already running: then this copy IS the task's,
+    # on an account the task can't give admin rights to.
+    if ((Get-LogonTask) -and -not (Test-LogonTaskRunning) -and (Request-ElevatedRestart) -and (Start-SilentModeViaTask)) {
+        exit 0
     }
 }
 
@@ -139,8 +164,11 @@ if (-not $script:CreatedNewMutex) {
 # Settings & state
 # ---------------------------------------------------------------------------
 $script:Settings = Get-WatchdogSettings -SettingsPath $script:SettingsPath
+# Checked once at startup: a copy that can't save settings (no admin rights)
+# says so in a tray notification instead of failing silently.
+$script:CanSaveSettings = Test-SettingsWritable -SettingsPath $script:SettingsPath
 if (-not (Test-Path -LiteralPath $script:SettingsPath)) {
-    Save-WatchdogSettings -Settings $script:Settings -SettingsPath $script:SettingsPath
+    try { Save-WatchdogSettings -Settings $script:Settings -SettingsPath $script:SettingsPath } catch {}
 }
 $script:State = Get-WatchdogState -StatePath $script:StatePath
 
@@ -166,6 +194,15 @@ function Set-PresetByName {
     return Set-NormalModePreset -Settings $Settings
 }
 
+# Presets change the settings object they are given, so work on a copy and
+# only adopt it once it has been saved (Save-AndApplySettings). Changing
+# $script:Settings directly left the tray thinking a preset was set when
+# saving it had failed, so a repeat request was skipped as "already set".
+function Copy-CurrentSettings {
+    $copy = $script:Settings | ConvertTo-Json -Depth 10 | ConvertFrom-Json
+    return Merge-WatchdogSettings -Base (Get-DefaultWatchdogSettings) -Overrides $copy
+}
+
 function Get-PresetDisplayName { param([string]$Preset) if ($Preset -eq 'silent') { 'Silent' } else { 'Normal' } }
 
 # A request waiting from a --preset call that started this copy (or arrived
@@ -174,9 +211,19 @@ function Get-PresetDisplayName { param([string]$Preset) if ($Preset -eq 'silent'
 $startupPreset = Receive-PresetRequest -DataDir $script:DataDir -Seen $script:SeenPresetRequests
 if ($startupPreset) {
     $script:Settings = Set-PresetByName -Settings $script:Settings -Preset $startupPreset
-    Save-WatchdogSettings -Settings $script:Settings -SettingsPath $script:SettingsPath
-    Write-TrayLog -Level Info -Message "Mode switched to $(Get-PresetDisplayName $startupPreset) via command line (applied at startup)."
+    try {
+        Save-WatchdogSettings -Settings $script:Settings -SettingsPath $script:SettingsPath
+        Write-TrayLog -Level Info -Message "Mode switched to $(Get-PresetDisplayName $startupPreset) via command line (applied at startup)."
+    } catch {
+        Write-TrayLog -Level Warn -Message "Couldn't save the $(Get-PresetDisplayName $startupPreset) preset from the command line: $($_.Exception.Message)"
+    }
 }
+
+function Show-TrayWarning {
+    param([Parameter(Mandatory)] [string]$Text)
+    try { $notifyIcon.ShowBalloonTip(15000, 'Ableton Silent Mode', $Text, [System.Windows.Forms.ToolTipIcon]::Warning) } catch {}
+}
+$script:NoAdminWarning = "Ableton Silent Mode is running without admin rights, so it can't save settings or presets. Sign out and back in, or run: schtasks /Run /TN `"Ableton Silent Mode`""
 
 # ---------------------------------------------------------------------------
 # Tray UI plumbing
@@ -246,16 +293,18 @@ function Save-AndApplySettings {
 $showModeItem = New-Object System.Windows.Forms.ToolStripMenuItem
 $showModeItem.Text = 'Silent'
 $showModeItem.Add_Click({
-    $updated = Set-ShowModePreset -Settings $script:Settings
-    Save-AndApplySettings -NewSettings $updated -Reason 'Mode switched to Silent via tray menu.'
+    $updated = Set-ShowModePreset -Settings (Copy-CurrentSettings)
+    try { Save-AndApplySettings -NewSettings $updated -Reason 'Mode switched to Silent via tray menu.' }
+    catch { Show-TrayWarning -Text "Couldn't switch to Silent: $($_.Exception.Message)" }
 })
 [void]$contextMenu.Items.Add($showModeItem)
 
 $normalModeItem = New-Object System.Windows.Forms.ToolStripMenuItem
 $normalModeItem.Text = 'Normal'
 $normalModeItem.Add_Click({
-    $updated = Set-NormalModePreset -Settings $script:Settings
-    Save-AndApplySettings -NewSettings $updated -Reason 'Mode switched to Normal via tray menu.'
+    $updated = Set-NormalModePreset -Settings (Copy-CurrentSettings)
+    try { Save-AndApplySettings -NewSettings $updated -Reason 'Mode switched to Normal via tray menu.' }
+    catch { Show-TrayWarning -Text "Couldn't switch to Normal: $($_.Exception.Message)" }
 })
 [void]$contextMenu.Items.Add($normalModeItem)
 
@@ -707,6 +756,10 @@ $notifyIcon.ContextMenuStrip = $contextMenu
 # Startup
 # ---------------------------------------------------------------------------
 Write-TrayLog -Level Info -Message "=== Ableton Silent Mode $script:AppVersion starting up ==="
+if (-not $script:CanSaveSettings) {
+    Write-TrayLog -Level Warn -Message 'Running without the rights to save settings.json (not started with admin rights).'
+    Show-TrayWarning -Text $script:NoAdminWarning
+}
 
 # Re-running the installer (how updates install) registers the logon task
 # enabled again, so put it back to what the user chose.
@@ -779,11 +832,12 @@ $script:RequestTimer.Add_Tick({
         if ((Get-WatchdogModeLabel -Settings $script:Settings) -eq $name) {
             Write-TrayLog -Level Info -Message "Command line asked for the $name preset; already set."
         } else {
-            $updated = Set-PresetByName -Settings $script:Settings -Preset $preset
+            $updated = Set-PresetByName -Settings (Copy-CurrentSettings) -Preset $preset
             Save-AndApplySettings -NewSettings $updated -Reason "Mode switched to $name via command line."
         }
     } catch {
         try { Write-TrayLog -Level Warn -Message "Command-line preset request failed (contained): $($_.Exception.Message)" } catch {}
+        Show-TrayWarning -Text "Couldn't apply a preset from the command line: $($_.Exception.Message)"
     }
 })
 $script:RequestTimer.Start()

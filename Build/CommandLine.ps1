@@ -155,6 +155,77 @@ function Start-SilentModeViaTask {
     }
 }
 
+# Waits up to $TimeoutMs for settings.json to show $Preset, i.e. for the
+# tray app to have actually saved it, not just taken the request. Returns
+# $true once it does.
+function Wait-PresetApplied {
+    param(
+        [Parameter(Mandatory)] [string]$SettingsPath,
+        [Parameter(Mandatory)] [ValidateSet('silent', 'normal')] [string]$Preset,
+        [int]$TimeoutMs = 1000
+    )
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        try {
+            $s = Get-WatchdogSettings -SettingsPath $SettingsPath -WarningAction SilentlyContinue
+            if ((Get-WatchdogModeLabel -Settings $s).ToLowerInvariant() -eq $Preset) { return $true }
+        } catch {}
+        if ($sw.ElapsedMilliseconds -ge $TimeoutMs) { return $false }
+        Start-Sleep -Milliseconds 50
+    }
+}
+
+# True when this process has admin rights (elevated, or UAC off for an admin).
+function Test-ProcessElevated {
+    $principal = New-Object System.Security.Principal.WindowsPrincipal([System.Security.Principal.WindowsIdentity]::GetCurrent())
+    return $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+# True if settings.json can be written by this process (or doesn't exist yet
+# and its folder can take it). Doesn't change the file.
+function Test-SettingsWritable {
+    param([Parameter(Mandatory)] [string]$SettingsPath)
+    try {
+        if (Test-Path -LiteralPath $SettingsPath) {
+            $fs = [System.IO.File]::Open($SettingsPath, 'Open', 'ReadWrite', 'ReadWrite')
+            $fs.Dispose()
+        } else {
+            $dir = Split-Path -Path $SettingsPath -Parent
+            if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop | Out-Null }
+            $probe = Join-Path -Path $dir -ChildPath ('write-test-' + [guid]::NewGuid().ToString('N') + '.tmp')
+            [System.IO.File]::WriteAllText($probe, '')
+            Remove-Item -LiteralPath $probe -Force
+        }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+# Guard for restarting through the logon task when started without admin
+# rights: allows one attempt per two minutes. On a standard account the task
+# can't give admin rights either, so the copy it starts sees the recent
+# attempt and carries on instead of restarting forever. Returns $true (and
+# records the attempt) if a restart may be tried now.
+function Request-ElevatedRestart {
+    param(
+        [string]$MarkerPath = (Join-Path -Path $env:LOCALAPPDATA -ChildPath 'Ableton Silent Mode\elevated-restart.txt'),
+        [int]$WindowSeconds = 120
+    )
+    try {
+        if (Test-Path -LiteralPath $MarkerPath) {
+            $age = ([DateTime]::UtcNow - (Get-Item -LiteralPath $MarkerPath).LastWriteTimeUtc).TotalSeconds
+            if ($age -ge 0 -and $age -lt $WindowSeconds) { return $false }
+        }
+        $dir = Split-Path -Path $MarkerPath -Parent
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop | Out-Null }
+        [System.IO.File]::WriteAllText($MarkerPath, [DateTime]::UtcNow.ToString('o'))
+        return $true
+    } catch {
+        return $false   # can't record the attempt, so don't risk a loop
+    }
+}
+
 if ($MyInvocation.InvocationName -ne '.') {
     Write-Output "This file defines Ableton Silent Mode's command-line functions. Dot-source it."
 }

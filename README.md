@@ -37,7 +37,7 @@ It also checks by itself a minute after starting and then once a day. When it fi
 
 - Updates only ever come from this repo's [releases](https://github.com/SimonHolden/ableton-silentmode/releases), and a download is installed only if it matches the SHA-256 checksum in that release's `SHA256SUMS.txt`.
 - While it's in beta, pre-releases count as updates.
-- Versions before 0.1.5 don't have the updater, so update those once by hand with the installer.
+- Versions before 0.1.6 can't update themselves, so update those once by hand with the installer.
 
 ## Command line
 
@@ -51,7 +51,10 @@ Another program, such as a show controller, can switch presets without any windo
 
 - `--preset` hands the preset to the copy already running in the tray and exits. If none is running, it starts Ableton Silent Mode with that preset. Either way the change is saved, the same as picking it from the tray menu, and there's never a second tray icon.
 - `--status` prints `silent`, `normal` or `custom` (some boxes ticked, some not) and exits.
-- Each call returns in about 1.5 to 2 seconds, most of which is PowerShell starting up. It prints `ok: <preset>` or `error: <reason>`, and exits with 0 on success or 2 for a mistyped command.
+- Each call returns in about 1.5 to 2 seconds, most of which is PowerShell starting up. It prints `ok: <preset>` or `error: <reason>`, and exits with 0 on success, 1 if the preset couldn't be passed on or saved, or 2 for a mistyped command.
+- It's a windowed app, so typing `& "...\AbletonSilentMode.exe" --status` in a PowerShell window shows nothing. To see the output there, use `Start-Process` with `-Wait -RedirectStandardOutput`, or pipe it: `& "...\AbletonSilentMode.exe" --status | Write-Output`.
+
+Ableton Silent Mode needs admin rights to save its settings, which it gets by starting through its logon task. If it's started some other way (a double-click, say), it restarts itself through that task. If it still ends up without admin rights, it shows a notification, and `--preset` reports an error instead of `ok`.
 
 ## Building from source
 
